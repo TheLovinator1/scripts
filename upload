@@ -1,0 +1,111 @@
+#!/usr/bin/env -S uv run --script
+
+# /// script
+# requires-python = ">=3.14"
+# dependencies = [
+#     "requests",
+# ]
+# ///
+"""Upload files to https://github.com/TheLovinator1/discord-embed and copy URL to clipboard.
+
+Copyright (C) 2025 TheLovinator1
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+"""  # noqa: E501
+
+import logging
+import pathlib
+import shutil
+import subprocess  # noqa: S404
+import sys
+
+import requests
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+logger: logging.Logger = logging.getLogger(__name__)
+
+# Constants
+MIN_ARGS = 2
+REQUEST_TIMEOUT = 30  # seconds
+URL_TO_USE = "PLEASE_REPLACE_WITH_YOUR_OWN_SERVER_URL"
+if "PLEASE_REPLACE_WITH_YOUR_OWN_SERVER_URL" in URL_TO_USE:
+    logger.error("Please replace URL_TO_USE with your own server URL.")
+    sys.exit(1)
+
+
+def main() -> None:
+    """Upload a file to ShareX server and copy the URL to clipboard.
+
+    Reads file path from command line argument, uploads to ShareX server,
+    copies resulting URL to clipboard using wl-copy, and shows notification.
+
+    Raises:
+        ValueError: If the server response does not contain a URL.
+
+    """
+    if len(sys.argv) < MIN_ARGS:
+        logger.error("Usage: upload <file_path>")
+        sys.exit(1)
+
+    file_path = pathlib.Path(sys.argv[1])
+
+    if not file_path.exists():
+        notify_send: str | None = shutil.which("notify-send")
+        if notify_send:
+            subprocess.run(  # noqa: S603
+                [notify_send, "Upload failed", f"File not found: {file_path}"],
+                check=True,
+            )
+        logger.error("File not found: %s", file_path)
+        sys.exit(1)
+
+    # Upload the file
+    try:
+        with pathlib.Path(file_path).open("rb") as f:
+            r: requests.Response = requests.post(
+                URL_TO_USE,
+                files={"file": (file_path.name, f, "application/octet-stream")},
+                timeout=REQUEST_TIMEOUT,
+            )
+
+        data: dict[str, str] = r.json()
+        url: str | None = data.get("html_url")
+        if not url:
+            msg = f"No URL returned. Response data: {data}"
+            raise ValueError(msg) from None  # noqa: TRY301
+    except (requests.RequestException, ValueError, OSError) as e:
+        notify_send = shutil.which("notify-send")
+        if notify_send:
+            subprocess.run([notify_send, "Upload failed", str(e)], check=True)  # noqa: S603
+        logger.exception("Upload failed")
+        sys.exit(1)
+
+    # Copy URL to clipboard
+    wl_copy: str | None = shutil.which("wl-copy")
+    if wl_copy:
+        subprocess.run([wl_copy], check=True, input=url.encode())  # noqa: S603
+
+    # Send notification with image
+    notify_send = shutil.which("notify-send")
+    if notify_send:
+        subprocess.run(  # noqa: S603
+            [
+                notify_send,
+                "-i",
+                str(file_path),
+                "Upload complete",
+                f"{url} copied to clipboard",
+            ],
+            check=True,
+        )
+
+    # Log URL to stdout
+    logger.info(url)
+
+
+if __name__ == "__main__":
+    main()
